@@ -1,173 +1,156 @@
-# Filter13 — Crop Recommendation MLP (PyTorch)
-# Same protocol as sklearn reference: arch (32,16), adam, epoch max 50, batch 200, seed 42
+# ==============================================================================
+# Filter13 v2 — Crop MLP (PyTorch)
+# Reference: terms/Kevina_Aida_PBL_Episode_2.ipynb
+# Grid: epoch {30,50,100} × LR {6 nilai} × 3 split, batch 256, aktivasi tanh
+# ==============================================================================
 import warnings; warnings.filterwarnings('ignore')
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler, LabelBinarizer
-from sklearn.feature_selection import f_classif, mutual_info_classif
+from sklearn.preprocessing import StandardScaler, LabelEncoder
 from sklearn.metrics import (accuracy_score, precision_score, recall_score, f1_score,
-                             confusion_matrix, classification_report)
+                             confusion_matrix, classification_report, mean_squared_error)
 
 PATH_DATASET = '../data/crop_dataset.csv'
 SEED = 42
-NAMA_ANGGOTA = 'Farezal Rifky'
 
-FITUR = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall']
+SPLITS = {'Konfig 1 (50:50)': 0.50, 'Konfig 2 (60:40)': 0.40, 'Konfig 3 (70:30)': 0.30}
+EPOCHS_UJI = [30, 50, 100]
+LEARNING_RATES = [0.0001, 0.001, 0.005, 0.01, 0.05, 0.1]
+BATCH_SIZE = 256
+AKTIVASI = 'tanh'
+HIDDEN_LAYERS = (32, 16)
+WARNA = ['#257de0', '#f47230', '#00b894']
 
-SPLITS = {'Konfig 1 (50:50)': 0.5, 'Konfig 2 (60:40)': 0.4, 'Konfig 3 (70:30)': 0.3}
-NILAI_UJI = [0.0001, 0.001, 0.005, 0.01, 0.05, 0.1]
-AKTIVASI_UJI = {'relu': nn.ReLU, 'tanh': nn.Tanh, 'sigmoid': nn.Sigmoid}
-
-EPOCH = 50
-BATCH = 200
+torch.manual_seed(SEED)
 
 # ---- 1. Load & inspect ----
 df = pd.read_csv(PATH_DATASET)
-print('Ukuran dataset :', df.shape)
-print('Missing value  :', int(df.isna().sum().sum()))
-print('Jumlah kelas   :', df['label'].nunique())
+print('Shape:', df.shape)
+print('Missing value:', int(df.isnull().sum().sum()))
+print('Jumlah kelas:', df['label'].nunique())
 
-# ---- 2. Filter13 feature selection (ANOVA + Mutual Information) ----
-X_all = df.drop(columns=['Unnamed: 0', 'label'])
-y = df['label']
+# ---- 2. Feature engineering & pilihan 10 fitur ----
+data = df.copy()
+if 'Unnamed: 0' in data.columns:
+    data = data.drop(columns=['Unnamed: 0'])
 
-F, p = f_classif(X_all, y)
-mi = mutual_info_classif(X_all, y, random_state=SEED)
-seleksi = pd.DataFrame({'Fitur': X_all.columns, 'F-score (ANOVA)': F.round(1),
-                        'p-value': p.round(4), 'Mutual Information': mi.round(3)})
-seleksi['Kesimpulan'] = np.where(seleksi['p-value'] < 0.05, 'Berguna', 'Noise (dibuang)')
-seleksi['Dipakai?'] = np.where(seleksi['Fitur'].isin(FITUR), 'Ya', 'Tidak')
-print('\n=== Seleksi fitur Filter13 (ANOVA + Mutual Information) ===')
-print(seleksi.sort_values('F-score (ANOVA)', ascending=False).to_string(index=False))
+kolom_numerik = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall']
+for col in kolom_numerik:
+    data[col] = pd.to_numeric(data[col], errors='coerce')
+data[kolom_numerik] = data[kolom_numerik].fillna(data[kolom_numerik].mean())
 
-X = df[FITUR]
-print('\nFitur input MLP:', FITUR)
+data['total_NPK'] = data['N'] + data['P'] + data['K']
+data['rasio_N_P'] = data['N'] / (data['P'] + 1e-5)
+data['indeks_suhu_kelembaban'] = data['temperature'] * data['humidity']
 
-# ---- 3. Stratified splits ----
-data_split = {}
-rekap = []
-for nama, ts in SPLITS.items():
-    X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=ts, stratify=y, random_state=SEED)
-    assert len(set(X_tr.index) & set(X_te.index)) == 0
-    assert len(X_tr) + len(X_te) == len(X)
-    data_split[nama] = (X_tr, X_te, y_tr, y_te)
-    rekap.append({'Konfigurasi': nama, 'Data Train': len(X_tr), 'Data Test': len(X_te)})
-rekap = pd.DataFrame(rekap)
-print('\n=== Pembagian data (stratified, seed 42) ===')
-print(rekap.to_string(index=False))
+fitur_terpilih = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall',
+                  'total_NPK', 'rasio_N_P', 'indeks_suhu_kelembaban']
+X = data[fitur_terpilih].reset_index(drop=True)
+
+le = LabelEncoder()
+y = pd.Series(le.fit_transform(data['label'].astype(str)), name='label')
+class_names = le.classes_
+JUMLAH_KELAS = len(class_names)
+JUMLAH_FITUR = X.shape[1]
+print('Fitur final:', list(X.columns))
+print('Jumlah kelas:', JUMLAH_KELAS)
+
+# ---- 3. Stratified split & scaling ----
+splits_data = {}
+for nama_konfig, test_sz in SPLITS.items():
+    X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=test_sz,
+                                              random_state=SEED, stratify=y)
+    scaler = StandardScaler()
+    splits_data[nama_konfig] = (scaler.fit_transform(X_tr), scaler.transform(X_te),
+                                y_tr.to_numpy(), y_te.to_numpy())
+    print(f'{nama_konfig}: train {len(X_tr):,} | test {len(X_te):,}')
 
 # ---- 4. Model ----
 class MLP(nn.Module):
     def __init__(self, n_in, n_out, act):
         super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(n_in, 32), act(),
-            nn.Linear(32, 16), act(),
-            nn.Linear(16, n_out))
+        layers = []
+        prev = n_in
+        for h in HIDDEN_LAYERS:
+            layers += [nn.Linear(prev, h), act()]
+            prev = h
+        layers.append(nn.Linear(prev, n_out))
+        self.net = nn.Sequential(*layers)
     def forward(self, x):
         return self.net(x)
 
-def tampilkan_arsitektur():
-    lapisan = [len(FITUR), 32, 16, y.nunique()]
-    print('\nARSITEKTUR MLP (PyTorch)')
-    print(f'  Input layer   : {lapisan[0]} neuron  ({", ".join(FITUR)})')
-    print('  Hidden layer 1: 32 neuron')
-    print('  Hidden layer 2: 16 neuron')
-    print(f'  Output layer  : {lapisan[3]} neuron  (softmax via CrossEntropyLoss)')
-    n_param = sum(a * b + b for a, b in zip(lapisan[:-1], lapisan[1:]))
-    print(f'  Total parameter (bobot + bias): {n_param:,}')
-    print('  Susunan       :', ' -> '.join(map(str, lapisan)))
-
-tampilkan_arsitektur()
+print(f'\nARSITEKTUR MLP (PyTorch): {JUMLAH_FITUR} -> {HIDDEN_LAYERS[0]} -> {HIDDEN_LAYERS[1]} -> {JUMLAH_KELAS}')
+print('Optim: SGD murni (tanpa momentum), loss CrossEntropyLoss')
 
 # ---- 5. Train & evaluate ----
-def latih_dan_uji(X_tr, X_te, y_tr, y_te, lr, act_name, classes):
-    scaler = StandardScaler().fit(X_tr)                 # fit HANYA di data train
-    X_tr_s, X_te_s = scaler.transform(X_tr), scaler.transform(X_te)
-    lb = LabelBinarizer().fit(classes)
-    y_tr_idx = np.searchsorted(classes, y_tr)
-
-    torch.manual_seed(SEED)
-    model = MLP(len(FITUR), len(classes), AKTIVASI_UJI[act_name])
-    opt = torch.optim.Adam(model.parameters(), lr=lr)
+def latih_dan_uji(X_tr_s, X_te_s, y_tr_arr, y_te_arr, lr, epochs):
+    model = MLP(JUMLAH_FITUR, JUMLAH_KELAS, nn.Tanh)
+    opt = torch.optim.SGD(model.parameters(), lr=lr)   # SGD murni, seperti referensi
     crit = nn.CrossEntropyLoss()
     X_tr_t = torch.tensor(X_tr_s, dtype=torch.float32)
-    y_tr_t = torch.tensor(y_tr_idx, dtype=torch.long)
+    y_tr_t = torch.tensor(y_tr_arr, dtype=torch.long)
     ds = torch.utils.data.TensorDataset(X_tr_t, y_tr_t)
     g = torch.Generator().manual_seed(SEED)
-    loader = torch.utils.data.DataLoader(ds, batch_size=BATCH, shuffle=True, generator=g)
+    loader = torch.utils.data.DataLoader(ds, batch_size=BATCH_SIZE, shuffle=True, generator=g)
 
     model.train()
-    for _ in range(EPOCH):
+    for _ in range(epochs):
         for xb, yb in loader:
             opt.zero_grad()
-            loss = crit(model(xb), yb)
-            loss.backward()
+            crit(model(xb), yb).backward()
             opt.step()
 
     model.eval()
     with torch.no_grad():
         proba_tr = torch.softmax(model(X_tr_t), dim=1).numpy()
         proba_te = torch.softmax(model(torch.tensor(X_te_s, dtype=torch.float32)), dim=1).numpy()
-    pred_tr = classes[proba_tr.argmax(1)]
-    pred_te = classes[proba_te.argmax(1)]
-    onehot = lb.transform(y_tr)
-    metrik = {'MSE Train': float(np.mean((proba_tr - onehot) ** 2)),
-              'Accuracy Train': accuracy_score(y_tr, pred_tr),
-              'Accuracy': accuracy_score(y_te, pred_te),
-              'Precision': precision_score(y_te, pred_te, average='macro', zero_division=0),
-              'Recall': recall_score(y_te, pred_te, average='macro', zero_division=0),
-              'F1 Score': f1_score(y_te, pred_te, average='macro', zero_division=0)}
-    return pred_te, metrik
+    pred_tr = proba_tr.argmax(1)
+    pred = proba_te.argmax(1)
+    y_tr_onehot = np.eye(JUMLAH_KELAS)[y_tr_arr]
+    mse_train = float(np.mean((proba_tr - y_tr_onehot) ** 2))
+    rep = pd.DataFrame(classification_report(y_te_arr, pred, target_names=class_names,
+                                             output_dict=True, zero_division=0)).T.iloc[:JUMLAH_KELAS]
+    kelas_tersulit = rep['f1-score'].idxmin()
+    metrik = {'MSE Train': mse_train,
+              'Akurasi Test': accuracy_score(y_te_arr, pred),
+              'Precision Test': precision_score(y_te_arr, pred, average='weighted', zero_division=0),
+              'Recall Test': recall_score(y_te_arr, pred, average='weighted', zero_division=0),
+              'F1-Score Test': f1_score(y_te_arr, pred, average='weighted', zero_division=0),
+              'Kelas Tersulit': f'{kelas_tersulit} ({rep.loc[kelas_tersulit, "f1-score"]:.4f})'}
+    return pred, metrik
 
-classes = np.array(sorted(y.unique()))
+# ---- 6. Grid: epoch × LR × split ----
 baris = []
-pred_split = {}
-for nama_akt in AKTIVASI_UJI:
-    for lr in NILAI_UJI:
-        for nama, (X_tr, X_te, y_tr, y_te) in data_split.items():
-            pred, m = latih_dan_uji(X_tr, X_te, y_tr, y_te, lr, nama_akt, classes)
-            if nama_akt == 'relu' and lr == 0.001:
-                pred_split[nama] = (y_te, pred)
-            baris.append({'Nama': NAMA_ANGGOTA, 'Split': nama, 'Aktivasi': nama_akt,
-                          'Learning Rate': lr, 'Fitur': ', '.join(FITUR),
-                          'Arsitektur': '(32, 16)',
-                          'Hyperparameter': f"act={nama_akt}, opt=adam, lr={lr}, "
-                                            f"epoch={EPOCH}, batch={BATCH}",
-                          'Seed': SEED, 'MSE Train': round(m['MSE Train'], 6),
-                          'Accuracy Train': round(m['Accuracy Train'], 4),
-                          'Accuracy': round(m['Accuracy'], 4), 'Precision': round(m['Precision'], 4),
-                          'Recall': round(m['Recall'], 4), 'F1 Score': round(m['F1 Score'], 4)})
-        print(f'{nama_akt}: lr={lr} selesai')
+models = {}
+for epochs in EPOCHS_UJI:
+    for lr in LEARNING_RATES:
+        for nama, (X_tr_s, X_te_s, y_tr_arr, y_te_arr) in splits_data.items():
+            pred, m = latih_dan_uji(X_tr_s, X_te_s, y_tr_arr, y_te_arr, lr, epochs)
+            models[(nama, lr, epochs)] = pred
+            baris.append({'Split': nama, 'Jumlah Fitur': JUMLAH_FITUR, 'Aktivasi': AKTIVASI,
+                          'Learning Rate': lr, 'Epoch': epochs,
+                          'Arsitektur': f'{JUMLAH_FITUR}-{HIDDEN_LAYERS[0]}-{HIDDEN_LAYERS[1]}-{JUMLAH_KELAS}',
+                          'MSE Train': round(m['MSE Train'], 6),
+                          'Akurasi Test (%)': round(m['Akurasi Test'] * 100, 2),
+                          'Precision Test': round(m['Precision Test'], 5),
+                          'Recall Test': round(m['Recall Test'], 5),
+                          'F1-Score Test': round(m['F1-Score Test'], 5),
+                          'Kelas Tersulit': m['Kelas Tersulit']})
+        print(f'epoch={epochs} lr={lr} selesai')
 
-eksperimen = pd.DataFrame(baris)
-nama_file = 'hasil_pytorch_lr_x_aktivasi.csv'
-eksperimen.to_csv(nama_file, index=False)
-print(f'\nDisimpan ke {nama_file} ({len(eksperimen)} baris)')
+df_hasil = pd.DataFrame(baris)
+df_hasil.to_csv('rekap_eksperimen_pytorch.csv', index=False)
+print(f'\nDisimpan rekap_eksperimen_pytorch.csv ({len(df_hasil)} baris)')
 
-# ---- 6. Best per split ----
-terbaik = (eksperimen.sort_values(['Split', 'MSE Train', 'F1 Score'], ascending=[True, True, False])
-           .groupby('Split').head(1).reset_index(drop=True))
-print('\n=== KOMBINASI TERBAIK PER SPLIT ===')
-print(terbaik[['Split', 'Aktivasi', 'Learning Rate', 'MSE Train', 'Accuracy Train',
-               'Accuracy', 'Precision', 'Recall', 'F1 Score']].to_string(index=False))
+# ---- 7. Best & hardest ----
+print('\n=== MODEL TERBAIK KESELURUHAN ===')
+best_row = df_hasil.sort_values(['Akurasi Test (%)', 'F1-Score Test'], ascending=False).iloc[0]
+print(best_row.to_string())
 
-# ---- 7. Hardest class ----
-kelas = list(classes)
-print('\n=== KELAS PALING SULIT Dikenali ===')
-for nama, (y_te, pred) in pred_split.items():
-    rep = pd.DataFrame(classification_report(y_te, pred, output_dict=True, zero_division=0)).T.loc[kelas]
-    cm = pd.DataFrame(confusion_matrix(y_te, pred, labels=kelas), index=kelas, columns=kelas)
-    arr = cm.to_numpy(copy=True); np.fill_diagonal(arr, 0)
-    pasangan = pd.DataFrame(arr, index=kelas, columns=kelas).stack()
-    pasangan = pasangan[pasangan > 0].sort_values(ascending=False)
-    terlemah = rep['f1-score'].idxmin()
-    print(f'===== {nama} =====')
-    print('5 kelas dengan F1 terendah:')
-    print(rep['f1-score'].sort_values().head(5).round(4).to_string())
-    print('Salah klasifikasi (aktual -> diprediksi):')
-    print(pasangan.head(5).to_string() if len(pasangan) else '  tidak ada')
-    print()
+print('\n=== TERBAIK PER SPLIT ===')
+terbaik_split = (df_hasil.sort_values(['Akurasi Test (%)', 'F1-Score Test'], ascending=False)
+                 .groupby('Split').head(1).reset_index(drop=True))
+print(terbaik_split.to_string(index=False))
