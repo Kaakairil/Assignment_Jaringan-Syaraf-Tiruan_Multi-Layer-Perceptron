@@ -1,0 +1,6 @@
+Read https://colab.research.google.com/drive/1gtLwuDrvO5bfa8B8bZ6J0ARX5J5eku1l
+is how am i coding
+
+50/50, 60/40, 70/30
+
+learning rate 6, aktivasi 3, epoch di lock max 50

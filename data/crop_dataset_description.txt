@@ -1,0 +1,19 @@
+Soil Nutrient Parameters:
+N – Nitrogen
+Fe – Iron
+Mn – Manganese
+S – Sulfur
+Mg – Magnesium
+C – Carbon
+P – Phosphorus
+K – Potassium
+
+
+Environmental Parameters:
+Temperature
+Humidity
+pH
+Rainfall
+Target Variable:
+
+label – Recommended crop category
