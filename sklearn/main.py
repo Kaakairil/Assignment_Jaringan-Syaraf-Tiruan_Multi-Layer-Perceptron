@@ -18,8 +18,8 @@ SEED = 42
 SPLITS = {'Konfig 1 (50:50)': 0.50, 'Konfig 2 (60:40)': 0.40, 'Konfig 3 (70:30)': 0.30}
 EPOCHS_UJI = [30, 50, 100]
 LEARNING_RATES = [0.0001, 0.001, 0.005, 0.01, 0.05, 0.1]
-BATCH_SIZE = 256
-AKTIVASI = 'tanh'
+AKTIVASI_UJI = {'relu': 'relu', 'tanh': 'tanh', 'sigmoid': 'logistic'}
+BATCH_SIZE = 200
 HIDDEN_LAYERS = (32, 16)
 WARNA = ['#257de0', '#f47230', '#00b894']
 
@@ -68,8 +68,8 @@ for nama_konfig, test_sz in SPLITS.items():
     print(f'{nama_konfig}: train {len(X_tr):,} | test {len(X_te):,}')
 
 # ---- 4. Train & evaluate ----
-def latih_dan_uji(X_tr_s, X_te_s, y_tr_arr, y_te_arr, lr, epochs):
-    model = MLPClassifier(hidden_layer_sizes=HIDDEN_LAYERS, activation=AKTIVASI,
+def latih_dan_uji(X_tr_s, X_te_s, y_tr_arr, y_te_arr, lr, epochs, akt):
+    model = MLPClassifier(hidden_layer_sizes=HIDDEN_LAYERS, activation=akt,
                           solver='sgd', learning_rate_init=lr, max_iter=epochs,
                           batch_size=BATCH_SIZE, momentum=0.0, nesterovs_momentum=False,
                           tol=1e-9, n_iter_no_change=epochs, random_state=SEED)
@@ -88,24 +88,25 @@ def latih_dan_uji(X_tr_s, X_te_s, y_tr_arr, y_te_arr, lr, epochs):
               'Kelas Tersulit': f'{kelas_tersulit} ({rep.loc[kelas_tersulit, "f1-score"]:.4f})'}
     return model, pred, metrik
 
-# ---- 5. Grid: epoch × LR × split ----
+# ---- 5. Grid: epoch × LR × aktivasi × split ----
 baris = []
 models = {}
-for epochs in EPOCHS_UJI:
-    for lr in LEARNING_RATES:
-        for nama, (X_tr_s, X_te_s, y_tr_arr, y_te_arr) in splits_data.items():
-            model, pred, m = latih_dan_uji(X_tr_s, X_te_s, y_tr_arr, y_te_arr, lr, epochs)
-            models[(nama, lr, epochs)] = model
-            baris.append({'Split': nama, 'Jumlah Fitur': JUMLAH_FITUR, 'Aktivasi': AKTIVASI,
-                          'Learning Rate': lr, 'Epoch': epochs,
-                          'Arsitektur': f'{JUMLAH_FITUR}-{HIDDEN_LAYERS[0]}-{HIDDEN_LAYERS[1]}-{JUMLAH_KELAS}',
-                          'MSE Train': round(m['MSE Train'], 6),
-                          'Akurasi Test (%)': round(m['Akurasi Test'] * 100, 2),
-                          'Precision Test': round(m['Precision Test'], 5),
-                          'Recall Test': round(m['Recall Test'], 5),
-                          'F1-Score Test': round(m['F1-Score Test'], 5),
-                          'Kelas Tersulit': m['Kelas Tersulit']})
-        print(f'epoch={epochs} lr={lr} selesai')
+for nama_akt, akt in AKTIVASI_UJI.items():
+    for epochs in EPOCHS_UJI:
+        for lr in LEARNING_RATES:
+            for nama, (X_tr_s, X_te_s, y_tr_arr, y_te_arr) in splits_data.items():
+                model, pred, m = latih_dan_uji(X_tr_s, X_te_s, y_tr_arr, y_te_arr, lr, epochs, akt)
+                models[(nama, lr, epochs, nama_akt)] = model
+                baris.append({'Split': nama, 'Jumlah Fitur': JUMLAH_FITUR, 'Aktivasi': nama_akt,
+                              'Learning Rate': lr, 'Epoch': epochs,
+                              'Arsitektur': f'{JUMLAH_FITUR}-{HIDDEN_LAYERS[0]}-{HIDDEN_LAYERS[1]}-{JUMLAH_KELAS}',
+                              'MSE Train': m['MSE Train'],
+                              'Akurasi Test (%)': m['Akurasi Test'] * 100,
+                              'Precision Test': m['Precision Test'],
+                              'Recall Test': m['Recall Test'],
+                              'F1-Score Test': m['F1-Score Test'],
+                              'Kelas Tersulit': m['Kelas Tersulit']})
+            print(f'akt={nama_akt} epoch={epochs} lr={lr} selesai')
 
 df_hasil = pd.DataFrame(baris)
 df_hasil.to_csv('rekap_eksperimen_sklearn.csv', index=False)
@@ -116,7 +117,16 @@ print('\n=== MODEL TERBAIK KESELURUHAN ===')
 best_row = df_hasil.sort_values(['Akurasi Test (%)', 'F1-Score Test'], ascending=False).iloc[0]
 print(best_row.to_string())
 
-print('\n=== TERBAIK PER SPLIT ===')
+kolom_tampil = ['Split', 'Aktivasi', 'Epoch', 'Batch', 'MSE Train', 'Akurasi Test (%)',
+                'Precision Test', 'Recall Test', 'F1-Score Test']
+df_hasil['Batch'] = BATCH_SIZE
+
+print('\n=== KOMBINASI TERBAIK PER SPLIT ===')
 terbaik_split = (df_hasil.sort_values(['Akurasi Test (%)', 'F1-Score Test'], ascending=False)
                  .groupby('Split').head(1).reset_index(drop=True))
-print(terbaik_split.to_string(index=False))
+print(terbaik_split[kolom_tampil].to_string(index=False))
+
+print('\n=== KOMBINASI TERBAIK UNTUK SETIAP AKTIVASI DAN SPLIT ===')
+terbaik_akt = (df_hasil.sort_values(['Akurasi Test (%)', 'F1-Score Test'], ascending=False)
+               .groupby(['Split', 'Aktivasi']).head(1).reset_index(drop=True))
+print(terbaik_akt[['Split', 'Aktivasi', 'Epoch', 'Batch', 'MSE Train', 'Akurasi Test (%)', 'F1-Score Test']].to_string(index=False))
