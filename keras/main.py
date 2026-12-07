@@ -50,9 +50,15 @@ data[kolom_numerik] = data[kolom_numerik].fillna(data[kolom_numerik].mean())
 data['total_NPK'] = data['N'] + data['P'] + data['K']
 data['rasio_N_P'] = data['N'] / (data['P'] + 1e-5)
 data['indeks_suhu_kelembaban'] = data['temperature'] * data['humidity']
+data['ph_kuadrat'] = data['ph'] ** 2
+data['log_rainfall'] = np.log1p(data['rainfall'])
+data['log_K'] = np.log1p(data['K'])
 
-fitur_terpilih = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall',
-                  'total_NPK', 'rasio_N_P', 'indeks_suhu_kelembaban']
+fitur_inti = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall']
+fitur_turunan = ['total_NPK', 'rasio_N_P', 'indeks_suhu_kelembaban',
+                 'ph_kuadrat', 'log_rainfall', 'log_K']
+fitur_terpilih = fitur_inti + fitur_turunan
+assert len(fitur_terpilih) == 13
 X = data[fitur_terpilih].reset_index(drop=True)
 
 le = LabelEncoder()
